@@ -16,7 +16,7 @@ import sttp.monad.syntax._
 
 import java.io.{ByteArrayInputStream, IOException, InputStream, UnsupportedEncodingException}
 import java.net.{ConnectException, MalformedURLException, SocketTimeoutException, UnknownHostException}
-import java.nio.file.Files
+import java.nio.file.{Files, Path}
 
 import scala.collection.immutable.Seq
 import scala.collection.mutable.ArrayBuffer
@@ -28,6 +28,20 @@ import scala.scalanative.unsigned._
 
 abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean) extends GenericBackend[F, Any] {
   override implicit def monad: MonadError[F] = _monad
+
+  protected def caFile: Option[Path] = None
+
+  private def configureCaFile(curl: CurlHandle, path: Path)(implicit z: Zone): CurlCode =
+    curl.option(CaInfo, path.toString) match {
+      case CurlCode.Ok =>
+        // Clear the compiled-in CA directory to avoid adding its trust anchors alongside the bundle.
+        // NOT_BUILT_IN means the TLS backend has no CA directory to clear.
+        curl.option(Capath, null: Ptr[Byte]) match {
+          case CurlCode.NotBuiltIn => CurlCode.Ok
+          case other               => other
+        }
+      case error => error
+    }
 
   /** Given a [[CurlHandle]], perform the request and return a [[CurlCode]]. */
   protected def performCurl(c: CurlHandle): F[CurlCode]
@@ -104,16 +118,8 @@ abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean
    */
   override def send[T](request: GenericRequest[T, R]): F[Response[T]] =
     adjustExceptions(request) {
-      def perform(implicit ctx: Context): F[Response[T]] = {
+      def sendRequest(curl: CurlHandle)(implicit ctx: Context): F[Response[T]] = {
         implicit val z = ctx.zone
-        val curl = CurlApi.init
-        if (verbose) {
-          curl.option(Verbose, parameter = true)
-        }
-        if (request.attributes.nonEmpty) {
-          return monad.error(new UnsupportedOperationException("Attributes are not supported"))
-        }
-
         val reqHeaders = collection.mutable.ListBuffer[Header](request.headers*)
 
         request.body match {
@@ -152,7 +158,24 @@ abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean
       }
 
       // F may be evaluated many times (e.g. retries); each evaluation needs its own zone
-      monad.suspend(Context.evaluateUsing(ctx => perform(using ctx)))
+      monad.suspend {
+        if (request.attributes.nonEmpty) monad.error(new UnsupportedOperationException("Attributes are not supported"))
+        else
+          Context.evaluateUsing { implicit ctx =>
+            implicit val z = ctx.zone
+            val curl = CurlApi.init
+            if (verbose) {
+              val _ = curl.option(Verbose, parameter = true)
+            }
+            val caResult = caFile.fold[CurlCode](CurlCode.Ok)(path => configureCaFile(curl, path))
+            caResult match {
+              case CurlCode.Ok => sendRequest(curl)
+              case code        =>
+                curl.cleanup()
+                monad.error(AbstractCurlBackend.transferException(code.id, null))
+            }
+          }
+      }
     }
 
   private def adjustExceptions[T](request: GenericRequest[?, ?])(t: => F[T]): F[T] =
