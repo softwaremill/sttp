@@ -10,6 +10,7 @@ import sttp.model.StatusCode
 import java.io.{BufferedReader, InputStreamReader}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Files
+import scala.util.Try
 
 class CurlCaFileTest extends AnyFreeSpec with Matchers with BeforeAndAfterAll {
   // Exercise a CA file whose absolute path contains spaces.
@@ -17,36 +18,41 @@ class CurlCaFileTest extends AnyFreeSpec with Matchers with BeforeAndAfterAll {
   private def caFile = dir.resolve("ca.pem")
   private var server: Option[Process] = None
   private var port = 0
+  private var unsupportedOpenssl: Option[String] = None
 
-  private def request = basicRequest.get(uri"https://127.0.0.1:$port/")
+  private def request = {
+    unsupportedOpenssl.foreach(cancel(_))
+    basicRequest.get(uri"https://127.0.0.1:$port/")
+  }
 
   "a curl backend configured with a CA file" - {
     "trusts the server with its CA using CurlBackend" in {
-      request.send(CurlBackend.usingCaFile(caFile)).code shouldBe StatusCode.Ok
+      request.send(CurlBackend(caFile = Some(caFile))).code shouldBe StatusCode.Ok
     }
 
     "trusts the server with its CA using CurlTryBackend" in {
-      request.send(CurlTryBackend.usingCaFile(caFile)).success.value.code shouldBe StatusCode.Ok
+      request.send(CurlTryBackend(caFile = Some(caFile))).success.value.code shouldBe StatusCode.Ok
     }
 
     "rejects an unrelated CA" in {
-      val backend = CurlTryBackend.usingCaFile(dir.resolve("other.pem"))
+      val backend = CurlTryBackend(caFile = Some(dir.resolve("other.pem")))
       request.send(backend).failure.exception.getCause.getMessage should include("(PEER_FAILED_VERIFICATION)")
     }
 
     "rejects the server without a CA file" in {
-      val error = intercept[SttpClientException.ReadException](request.send(CurlBackend()))
+      val r = request // outside intercept, so that a cancellation isn't caught
+      val error = intercept[SttpClientException.ReadException](r.send(CurlBackend()))
       error.getCause.getMessage should include("(PEER_FAILED_VERIFICATION)")
     }
 
     "rejects a hostname mismatch" in {
-      val wrongHost = basicRequest.get(uri"https://localhost:$port/")
-      val error = intercept[SttpClientException.ReadException](wrongHost.send(CurlBackend.usingCaFile(caFile)))
+      val wrongHost = request.get(uri"https://localhost:$port/")
+      val error = intercept[SttpClientException.ReadException](wrongHost.send(CurlBackend(caFile = Some(caFile))))
       error.getCause.getMessage should include("(PEER_FAILED_VERIFICATION)")
     }
 
     "applies the CA file to a streamed InputStream response" in {
-      request.response(asInputStreamAlways(_.read())).send(CurlBackend.usingCaFile(caFile)).body should be >= 0
+      request.response(asInputStreamAlways(_.read())).send(CurlBackend(caFile = Some(caFile))).body should be >= 0
     }
   }
 
@@ -66,8 +72,21 @@ class CurlCaFileTest extends AnyFreeSpec with Matchers with BeforeAndAfterAll {
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()
-    startServer()
+    unsupportedOpenssl = checkOpenssl()
+    if (unsupportedOpenssl.isEmpty) startServer()
   }
+
+  /** The setup relies on OpenSSL 1.1.1+ command-line options, which e.g. LibreSSL doesn't support. */
+  private def checkOpenssl(): Option[String] =
+    Try {
+      val process = openssl(Seq("version")).start()
+      val version = new BufferedReader(new InputStreamReader(process.getInputStream, UTF_8)).readLine()
+      val _ = process.waitFor()
+      version
+    }.toOption.flatMap(Option(_)) match {
+      case Some(v) if v.startsWith("OpenSSL 1.1.1") || v.matches("OpenSSL [3-9].*") => None
+      case other => Some(s"Requires OpenSSL 1.1.1+ on PATH, found: ${other.getOrElse("none")}")
+    }
 
   private def startServer(): Unit = {
     val root = Seq("-x509", "-days", "1", "-addext", "basicConstraints=critical,CA:TRUE")

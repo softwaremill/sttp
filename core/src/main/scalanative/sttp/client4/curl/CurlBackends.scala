@@ -14,11 +14,15 @@ private class CurlBackend(verbose: Boolean, override protected val caFile: Optio
     with SyncBackend {}
 
 object CurlBackend {
-  def apply(verbose: Boolean = false): SyncBackend = FollowRedirectsBackend(new CurlBackend(verbose, None))
 
-  /** Uses the given PEM file as libcurl's CA bundle for this backend. */
-  def usingCaFile(caFile: Path, verbose: Boolean = false): SyncBackend =
-    FollowRedirectsBackend(new CurlBackend(verbose, Some(caFile)))
+  /** @param caFile
+    *   A PEM file to use as libcurl's CA bundle, instead of the default one.
+    */
+  def apply(verbose: Boolean = false, caFile: Option[Path] = None): SyncBackend =
+    FollowRedirectsBackend(new CurlBackend(verbose, caFile))
+
+  // binary compatibility
+  private[curl] def apply(verbose: Boolean): SyncBackend = apply(verbose, None)
 }
 
 private class CurlTryBackend(verbose: Boolean, override protected val caFile: Option[Path])
@@ -26,9 +30,13 @@ private class CurlTryBackend(verbose: Boolean, override protected val caFile: Op
     with Backend[Try] {}
 
 object CurlTryBackend {
-  def apply(verbose: Boolean = false): Backend[Try] = FollowRedirectsBackend(new CurlTryBackend(verbose, None))
 
-  /** Uses the given PEM file as libcurl's CA bundle for this backend. */
-  def usingCaFile(caFile: Path, verbose: Boolean = false): Backend[Try] =
-    FollowRedirectsBackend(new CurlTryBackend(verbose, Some(caFile)))
+  /** @param caFile
+    *   A PEM file to use as libcurl's CA bundle, instead of the default one.
+    */
+  def apply(verbose: Boolean = false, caFile: Option[Path] = None): Backend[Try] =
+    FollowRedirectsBackend(new CurlTryBackend(verbose, caFile))
+
+  // binary compatibility
+  private[curl] def apply(verbose: Boolean): Backend[Try] = apply(verbose, None)
 }

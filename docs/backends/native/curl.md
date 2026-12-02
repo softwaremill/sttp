@@ -30,12 +30,12 @@ trust store.
 import java.nio.file.Paths
 import sttp.client4.curl.CurlBackend
 
-val backend = CurlBackend.usingCaFile(Paths.get("service-ca.pem"))
+val backend = CurlBackend(caFile = Some(Paths.get("service-ca.pem")))
 ```
 
-`CurlTryBackend.usingCaFile` accepts the same arguments. The setting applies to every request sent using that
-backend. The backend also clears the compiled-in CA directory where supported. Peer and hostname verification
-remain enabled.
+`CurlTryBackend`, `CurlCatsBackend` and `CurlZioBackend` accept the same `caFile` parameter. The setting applies to
+every request sent using that backend. The backend also clears the compiled-in CA directory where supported. Peer and
+hostname verification remain enabled.
 
 ## scala-cli example
 
