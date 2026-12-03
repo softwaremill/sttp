@@ -4,6 +4,8 @@ import org.scalatest.freespec.AsyncFreeSpecLike
 import sttp.client4._
 import sttp.client4.internal.CryptoMd5
 import sttp.client4.testing.HttpTest.endpoint
+import sttp.client4.wrappers.DigestAuthenticationBackend
+import sttp.model.StatusCode
 
 import java.io.File
 import java.nio.file.Files
@@ -63,6 +65,14 @@ trait HttpTestExtensions[F[_]] extends AsyncFreeSpecLike with AsyncExecutionCont
       Future(req.send(backend)).flatMap(_.toFuture()).failed.map { e =>
         e shouldBe a[SttpClientException.ConnectException]
       }
+    }
+  }
+
+  "auth" - {
+    "perform digest authorization" in {
+      val digestBackend: Backend[F] = DigestAuthenticationBackend(backend, () => "e5d93287aa8532c1f5df9e052fda4c38")
+      val req = basicRequest.get(uri"$endpoint/secure_digest").response(asStringAlways).auth.digest("adam", "1234")
+      req.send(digestBackend).toFuture().map(_.code shouldBe StatusCode.Ok)
     }
   }
 

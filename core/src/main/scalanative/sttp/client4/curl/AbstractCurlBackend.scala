@@ -159,22 +159,20 @@ abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean
 
       // F may be evaluated many times (e.g. retries); each evaluation needs its own zone
       monad.suspend {
-        if (request.attributes.nonEmpty) monad.error(new UnsupportedOperationException("Attributes are not supported"))
-        else
-          Context.evaluateUsing { implicit ctx =>
-            implicit val z = ctx.zone
-            val curl = CurlApi.init
-            if (verbose) {
-              val _ = curl.option(Verbose, parameter = true)
-            }
-            val caResult = caFile.fold[CurlCode](CurlCode.Ok)(path => configureCaFile(curl, path))
-            caResult match {
-              case CurlCode.Ok => sendRequest(curl)
-              case code        =>
-                curl.cleanup()
-                monad.error(AbstractCurlBackend.transferException(code.id, null))
-            }
+        Context.evaluateUsing { implicit ctx =>
+          implicit val z = ctx.zone
+          val curl = CurlApi.init
+          if (verbose) {
+            val _ = curl.option(Verbose, parameter = true)
           }
+          val caResult = caFile.fold[CurlCode](CurlCode.Ok)(path => configureCaFile(curl, path))
+          caResult match {
+            case CurlCode.Ok => sendRequest(curl)
+            case code        =>
+              curl.cleanup()
+              monad.error(AbstractCurlBackend.transferException(code.id, null))
+          }
+        }
       }
     }
 
