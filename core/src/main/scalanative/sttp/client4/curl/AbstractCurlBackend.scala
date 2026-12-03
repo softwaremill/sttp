@@ -25,7 +25,6 @@ import scala.scalanative.libc.stdlib._
 import scala.scalanative.libc.string.memcpy
 import scala.scalanative.unsafe.{Ptr, _}
 import scala.scalanative.unsigned._
-import scala.util.{Failure, Success, Try}
 
 abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean) extends GenericBackend[F, Any] {
   override implicit def monad: MonadError[F] = _monad
@@ -119,22 +118,7 @@ abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean
    */
   override def send[T](request: GenericRequest[T, R]): F[Response[T]] =
     adjustExceptions(request) {
-
-      /** Sets the options common to all handlers, and allocates the response spaces. Returns the failed code if the CA
-        * file can't be configured.
-        */
-      def setUpRequest(curl: CurlHandle)(implicit ctx: Context): Either[CurlCode, CurlSpaces] = {
-        implicit val z = ctx.zone
-        if (verbose) {
-          val _ = curl.option(Verbose, parameter = true)
-        }
-        caFile.fold[CurlCode](CurlCode.Ok)(path => configureCaFile(curl, path)) match {
-          case CurlCode.Ok => Right(setUpHeadersAndSpaces(curl))
-          case code        => Left(code)
-        }
-      }
-
-      def setUpHeadersAndSpaces(curl: CurlHandle)(implicit ctx: Context): CurlSpaces = {
+      def sendRequest(curl: CurlHandle)(implicit ctx: Context): F[Response[T]] = {
         implicit val z = ctx.zone
         val reqHeaders = collection.mutable.ListBuffer[Header](request.headers*)
 
@@ -164,36 +148,29 @@ abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean
         }
 
         val spaces = responseSpace
-        try curl.option(ErrorBuffer, spaces.errorBuffer)
-        catch {
-          case e: Throwable =>
-            freeSpaces(spaces)
-            throw e
-        }
-        spaces
-      }
-
-      /** The chosen handler takes ownership of `curl` and `spaces`, and cleans them up. */
-      def sendRequest(curl: CurlHandle, spaces: CurlSpaces)(implicit ctx: Context): F[Response[T]] =
+        curl.option(ErrorBuffer, spaces.errorBuffer)
         FileHelpers.getFilePath(request.response.delegate) match {
           case Some(file) => handleFile(request, curl, file, spaces)
           case None if InputStreamResponseDetector.containsInputStreamResponse(request.response.delegate) =>
             handleBaseWithMulti(request, curl, spaces)
           case None => handleBase(request, curl, spaces)
         }
+      }
 
       // F may be evaluated many times (e.g. retries); each evaluation needs its own zone
       monad.suspend {
         Context.evaluateUsing { implicit ctx =>
+          implicit val z = ctx.zone
           val curl = CurlApi.init
-          Try(setUpRequest(curl)) match {
-            case Success(Right(spaces)) => sendRequest(curl, spaces)
-            case Success(Left(code))    =>
+          if (verbose) {
+            val _ = curl.option(Verbose, parameter = true)
+          }
+          val caResult = caFile.fold[CurlCode](CurlCode.Ok)(path => configureCaFile(curl, path))
+          caResult match {
+            case CurlCode.Ok => sendRequest(curl)
+            case code        =>
               curl.cleanup()
               monad.error(AbstractCurlBackend.transferException(code.id, null))
-            case Failure(e) =>
-              curl.cleanup()
-              monad.error(e)
           }
         }
       }
@@ -208,11 +185,13 @@ abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean
       ctx: Context
   ) = {
     implicit val z = ctx.zone
-    val response = monad
-      .suspend {
-        setBufferOptions(request, curl, spaces)
-        setRequestBody(curl, request.body, request.method)
-      }
+    curl.writeToBuffer()
+    curl.option(WriteData, spaces.bodyResp)
+    if (request.options.readTimeout.isFinite) curl.option(TimeoutMs, request.options.readTimeout.toMillis)
+    curl.option(HeaderData, spaces.headersResp)
+    curl.option(Url, request.uri.toString)
+    setMethod(curl, request.method)
+    val response = setRequestBody(curl, request.body, request.method)
       .flatMap(_ => perform(curl, spaces))
       .map { _ =>
         curl.info(ResponseCode, spaces.httpCode)
@@ -252,13 +231,10 @@ abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean
       freeSpaces(spaces)
       return monad.error(new IOException(s"Cannot open file for writing: $outputPath"))
     }
-    val response = monad
-      .suspend {
-        curl.option(WriteData, outputFilePtr)
-        curl.option(Url, request.uri.toString)
-        setMethod(curl, request.method)
-        setRequestBody(curl, request.body, request.method)
-      }
+    curl.option(WriteData, outputFilePtr)
+    curl.option(Url, request.uri.toString)
+    setMethod(curl, request.method)
+    val response = setRequestBody(curl, request.body, request.method)
       .flatMap(_ => perform(curl, spaces))
       .map { _ =>
         curl.info(ResponseCode, spaces.httpCode)
@@ -304,139 +280,127 @@ abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean
       ctx: Context
   ): F[Response[T]] = {
     implicit val z = ctx.zone
-    monad
-      .suspend {
-        setBufferOptions(request, curl, spaces)
-        setRequestBody(curl, request.body, request.method)
-      }
-      .handleError { case e =>
+    curl.writeToBuffer()
+    curl.option(WriteData, spaces.bodyResp)
+    if (request.options.readTimeout.isFinite) curl.option(TimeoutMs, request.options.readTimeout.toMillis)
+    curl.option(HeaderData, spaces.headersResp)
+    curl.option(Url, request.uri.toString)
+    setMethod(curl, request.method)
+    // the try block below frees the native resources only once the transfer starts, so earlier failures free them here
+    cleanupOnError(setRequestBody(curl, request.body, request.method)) {
+      curl.cleanup()
+      freeSpaces(spaces)
+    }.flatMap { _ =>
+      val multi = CurlApi.multiInit
+      cleanupOnError(liftM(multi.addHandle(curl))) {
+        multi.cleanup()
         curl.cleanup()
         freeSpaces(spaces)
-        monad.error(e)
-      }
-      .flatMap { _ =>
-        val multi = CurlApi.multiInit
-        multi.addHandle(curl) match {
-          case CurlMCode.Ok => transferWithMulti(request, multi, curl, spaces)
-          case code         =>
+      }.flatMap { _ =>
+        // Track whether native resources (multi, curl, spaces) have already been cleaned up —
+        // either by transferring ownership to CurlMultiInputStream or by explicit freeing in a fallback path.
+        // When true, the outer catch block must NOT attempt to free them (would double-free).
+        var resourcesCleaned = false
+        try {
+          // Phase 1: Drive until headers are received
+          driveUntilHeaders(multi, curl)
+
+          // Read response metadata
+          curl.info(ResponseCode, spaces.httpCode)
+          val httpCode = StatusCode((!spaces.httpCode).toInt)
+
+          // Check for transfer-level failure (connection refused, DNS error, etc.).
+          // curl_multi_perform returns CURLM_OK even when individual transfers fail;
+          // the failure is only visible via httpCode==0 and curl_multi_info_read.
+          if (httpCode == StatusCode(0)) {
+            val transferResult = multi.infoReadResult(null)
+            if (transferResult > 0) throw AbstractCurlBackend.transferException(transferResult, spaces.errorBuffer)
+            else throw new RuntimeException(s"Request to ${request.uri} failed: no HTTP response received")
+          }
+
+          val (statusText, responseHeaders) = parseHeadersAndStatus(fromCString((!spaces.headersResp)._1))
+          val responseMetadata = ResponseMetadata(httpCode, statusText, responseHeaders)
+          request.options.onBodyReceived(responseMetadata)
+
+          // Phase 2: Resolve actual response type and dispatch
+          val resolvedAs = resolveResponseAs(request.response.delegate, responseMetadata)
+
+          if (isDirectInputStreamResponse(resolvedAs)) {
+            // TRUE STREAMING PATH
+            // Transfer ownership of handles+buffers AND header slists to the InputStream.
+            // Detach headers from Context so they survive past Context.close() — libcurl's
+            // CURLOPT_HTTPHEADER contract requires the slist to outlive the transfer.
+            val detachedHeaders = ctx.detachHeaders()
+            val inputStream = new CurlMultiInputStream(
+              multi,
+              curl,
+              spaces.bodyResp,
+              spaces.headersResp,
+              spaces.httpCode,
+              spaces.errorBuffer,
+              detachedHeaders
+            )
+            resourcesCleaned = true
+            try {
+              val body: F[T] = dispatchInputStreamResponse(
+                request.response.delegate,
+                inputStream,
+                responseMetadata
+              )
+              monad.map(body) { b =>
+                Response[T](
+                  body = b,
+                  code = httpCode,
+                  statusText = statusText,
+                  headers = responseHeaders,
+                  history = Nil,
+                  request = request.onlyMetadata
+                )
+              }
+            } catch {
+              case e: Throwable =>
+                inputStream.close() // frees multi, curl, spaces, AND headers
+                throw e
+            }
+          } else {
+            // NON-STREAMING FALLBACK (e.g., error branch of asEither)
+            // Drain remaining body, then handle normally
+            driveToCompletion(multi)
+            val transferResult = multi.infoReadResult(null)
+            if (transferResult > 0) throw AbstractCurlBackend.transferException(transferResult, spaces.errorBuffer)
+
+            val responseBody = fetchedBytes(spaces.bodyResp)
+            // Clean up multi resources
+            val _ = multi.removeHandle(curl)
             multi.cleanup()
             curl.cleanup()
             freeSpaces(spaces)
-            monad.error(new RuntimeException(s"curl_multi operation failed: $code"))
-        }
-      }
-  }
+            resourcesCleaned = true // prevent double-free in outer catch
 
-  /** Runs the transfer of `curl`, already added to `multi`. Takes ownership of `multi`, `curl` and `spaces`. */
-  private def transferWithMulti[T](
-      request: GenericRequest[T, R],
-      multi: CurlMultiHandle,
-      curl: CurlHandle,
-      spaces: CurlSpaces
-  )(implicit ctx: Context): F[Response[T]] = {
-    implicit val z = ctx.zone
-    // Track whether native resources (multi, curl, spaces) have already been cleaned up —
-    // either by transferring ownership to CurlMultiInputStream or by explicit freeing in a fallback path.
-    // When true, the outer catch block must NOT attempt to free them (would double-free).
-    var resourcesCleaned = false
-    try {
-      // Phase 1: Drive until headers are received
-      driveUntilHeaders(multi, curl)
-
-      // Read response metadata
-      curl.info(ResponseCode, spaces.httpCode)
-      val httpCode = StatusCode((!spaces.httpCode).toInt)
-
-      // Check for transfer-level failure (connection refused, DNS error, etc.).
-      // curl_multi_perform returns CURLM_OK even when individual transfers fail;
-      // the failure is only visible via httpCode==0 and curl_multi_info_read.
-      if (httpCode == StatusCode(0)) {
-        val transferResult = multi.infoReadResult(null)
-        if (transferResult > 0) throw AbstractCurlBackend.transferException(transferResult, spaces.errorBuffer)
-        else throw new RuntimeException(s"Request to ${request.uri} failed: no HTTP response received")
-      }
-
-      val (statusText, responseHeaders) = parseHeadersAndStatus(fromCString((!spaces.headersResp)._1))
-      val responseMetadata = ResponseMetadata(httpCode, statusText, responseHeaders)
-      request.options.onBodyReceived(responseMetadata)
-
-      // Phase 2: Resolve actual response type and dispatch
-      val resolvedAs = resolveResponseAs(request.response.delegate, responseMetadata)
-
-      if (isDirectInputStreamResponse(resolvedAs)) {
-        // TRUE STREAMING PATH
-        // Transfer ownership of handles+buffers AND header slists to the InputStream.
-        // Detach headers from Context so they survive past Context.close() — libcurl's
-        // CURLOPT_HTTPHEADER contract requires the slist to outlive the transfer.
-        val detachedHeaders = ctx.detachHeaders()
-        val inputStream = new CurlMultiInputStream(
-          multi,
-          curl,
-          spaces.bodyResp,
-          spaces.headersResp,
-          spaces.httpCode,
-          spaces.errorBuffer,
-          detachedHeaders
-        )
-        resourcesCleaned = true
-        try {
-          val body: F[T] = dispatchInputStreamResponse(
-            request.response.delegate,
-            inputStream,
-            responseMetadata
-          )
-          monad.map(body) { b =>
-            Response[T](
-              body = b,
-              code = httpCode,
-              statusText = statusText,
-              headers = responseHeaders,
-              history = Nil,
-              request = request.onlyMetadata
-            )
+            val body: F[T] = bodyFromResponseAs(request.response, responseMetadata, Left(responseBody))
+            monad.map(body) { b =>
+              Response[T](
+                body = b,
+                code = httpCode,
+                statusText = statusText,
+                headers = responseHeaders,
+                history = Nil,
+                request = request.onlyMetadata
+              )
+            }
           }
         } catch {
-          case e: Throwable =>
-            inputStream.close() // frees multi, curl, spaces, AND headers
-            throw e
-        }
-      } else {
-        // NON-STREAMING FALLBACK (e.g., error branch of asEither)
-        // Drain remaining body, then handle normally
-        driveToCompletion(multi)
-        val transferResult = multi.infoReadResult(null)
-        if (transferResult > 0) throw AbstractCurlBackend.transferException(transferResult, spaces.errorBuffer)
-
-        val responseBody = fetchedBytes(spaces.bodyResp)
-        // Clean up multi resources
-        val _ = multi.removeHandle(curl)
-        multi.cleanup()
-        curl.cleanup()
-        freeSpaces(spaces)
-        resourcesCleaned = true // prevent double-free in outer catch
-
-        val body: F[T] = bodyFromResponseAs(request.response, responseMetadata, Left(responseBody))
-        monad.map(body) { b =>
-          Response[T](
-            body = b,
-            code = httpCode,
-            statusText = statusText,
-            headers = responseHeaders,
-            history = Nil,
-            request = request.onlyMetadata
-          )
+          // raised as F errors: ZIO treats exceptions thrown inside flatMap as defects, which skip error handling
+          case e: Throwable if !resourcesCleaned =>
+            // Clean up multi + curl + spaces on failure before ownership was transferred
+            val _ = multi.removeHandle(curl)
+            multi.cleanup()
+            curl.cleanup()
+            freeSpaces(spaces)
+            monad.error(e)
+          case e: Throwable => monad.error(e)
         }
       }
-    } catch {
-      // raised as F errors: ZIO treats exceptions thrown inside flatMap as defects, which skip error handling
-      case e: Throwable if !resourcesCleaned =>
-        // Clean up multi + curl + spaces on failure before ownership was transferred
-        val _ = multi.removeHandle(curl)
-        multi.cleanup()
-        curl.cleanup()
-        freeSpaces(spaces)
-        monad.error(e)
-      case e: Throwable => monad.error(e)
     }
   }
 
@@ -562,17 +526,18 @@ abstract class AbstractCurlBackend[F[_]](_monad: MonadError[F], verbose: Boolean
     buffer.toByteArray
   }
 
-  /** Sets the options used by the handlers which read the response into `spaces`. */
-  private def setBufferOptions(request: GenericRequest[?, R], curl: CurlHandle, spaces: CurlSpaces)(implicit
-      z: Zone
-  ): Unit = {
-    curl.writeToBuffer()
-    curl.option(WriteData, spaces.bodyResp)
-    if (request.options.readTimeout.isFinite) curl.option(TimeoutMs, request.options.readTimeout.toMillis)
-    curl.option(HeaderData, spaces.headersResp)
-    curl.option(Url, request.uri.toString)
-    val _ = setMethod(curl, request.method)
-  }
+  /** Runs `cleanup` if `fa` fails, including when evaluating `fa` throws. */
+  private def cleanupOnError[A](fa: => F[A])(cleanup: => Unit): F[A] =
+    monad.handleError(monad.suspend(fa)) { case e =>
+      cleanup
+      monad.error(e)
+    }
+
+  private def liftM(code: CurlMCode.CurlMCode): F[CurlMCode.CurlMCode] =
+    code match {
+      case CurlMCode.Ok => monad.unit(code)
+      case _            => monad.error(new RuntimeException(s"curl_multi operation failed: $code"))
+    }
 
   private def setMethod(handle: CurlHandle, method: Method)(implicit z: Zone): F[CurlCode] = {
     val m = method match {
