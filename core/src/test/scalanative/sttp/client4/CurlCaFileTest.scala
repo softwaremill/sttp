@@ -84,7 +84,7 @@ class CurlCaFileTest extends AnyFreeSpec with Matchers with BeforeAndAfterAll {
       val _ = process.waitFor()
       version
     }.toOption.flatMap(Option(_)) match {
-      case Some(v) if v.startsWith("OpenSSL 1.1.1") || v.matches("OpenSSL [3-9].*") => None
+      case Some(v) if v.startsWith("OpenSSL ") && !v.startsWith("OpenSSL 1.0") && !v.startsWith("OpenSSL 1.1.0") => None
       case other => Some(s"Requires OpenSSL 1.1.1+ on PATH, found: ${other.getOrElse("none")}")
     }
 
