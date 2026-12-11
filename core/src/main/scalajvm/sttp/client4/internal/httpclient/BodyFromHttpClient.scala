@@ -26,7 +26,11 @@ private[client4] trait BodyFromHttpClient[F[_], S, B] {
     */
   protected def bodyFromResponseAs(
       cancelBody: () => F[Unit]
-  ): BodyFromResponseAs[F, B, WebSocket[F], streams.BinaryStream]
+  ): BodyFromResponseAs[F, B, WebSocket[F], streams.BinaryStream] = bodyFromResponseAs
+
+  // binary compatibility: effect modules built against core < 4.1.4 override this instead of the method above
+  protected def bodyFromResponseAs: BodyFromResponseAs[F, B, WebSocket[F], streams.BinaryStream] =
+    throw new UnsupportedOperationException("bodyFromResponseAs(cancelBody) must be overridden")
 
   protected def bodyFromWs[T](r: GenericWebSocketResponseAs[T, ?], ws: WebSocket[F], meta: ResponseMetadata): F[T] =
     r match {
