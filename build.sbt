@@ -174,7 +174,7 @@ val zio2Version = "2.1.27"
 val zio1InteropRsVersion = "1.3.12"
 val zio2InteropRsVersion = "2.0.2"
 
-val oxVersion = "0.6.1"
+val oxVersion = "1.1.3"
 val sttpModelVersion = "1.9.0"
 val sttpSharedVersion = "1.6.0"
 
