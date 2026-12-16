@@ -91,10 +91,17 @@ class LoggingWithResponseBodyBackend[F[_], S](
         } yield response
       } else
         {
-          for {
-            response <- request.response(asBothOption(request.response, asStringAlways)).send(delegate)
-            _ <- log.response(request, response, response.body._2, elapsed(start))
-          } yield response.copy(body = response.body._1)
+          if (request.loggingOptions.flatMap(_.logResponseBody).contains(false)) {
+            for {
+              response <- request.send(delegate)
+              _ <- log.response(request, response, None, elapsed(start))
+            } yield response
+          } else {
+            for {
+              response <- request.response(asBothOption(request.response, asStringAlways)).send(delegate)
+              _ <- log.response(request, response, response.body._2, elapsed(start))
+            } yield response.copy(body = response.body._1)
+          }
         }.handleError { case e: Exception =>
           log
             .requestException(request, elapsed(start), e)
