@@ -175,7 +175,7 @@ val zio1InteropRsVersion = "1.3.12"
 val zio2InteropRsVersion = "2.0.2"
 
 val oxVersion = "0.6.1"
-val sttpModelVersion = "1.9.0"
+val sttpModelVersion = "1.9.2"
 val sttpSharedVersion = "1.6.0"
 
 val logback = "ch.qos.logback" % "logback-classic" % "1.5.14"
