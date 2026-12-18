@@ -100,6 +100,13 @@ class CookieStorageTest extends AnyFunSuite with Matchers {
     storage.isEmpty shouldBe true
   }
 
+  test("accepts a cookie for a domain below one which the public suffix predicate matches") {
+    val storage = CookieStorage.empty
+      .withPublicSuffixes(coUkIsPublicSuffix)
+      .setFromSetCookieHeaders(uri"https://login.example.co.uk/", List("s=1; Domain=example.co.uk"))
+    names(storage.cookiesFor(uri"https://www.example.co.uk/")) shouldBe Set("s")
+  }
+
   test("keeps the public suffix predicate when updating the storage") {
     val storage = CookieStorage.empty
       .withPublicSuffixes(coUkIsPublicSuffix)
@@ -110,9 +117,9 @@ class CookieStorageTest extends AnyFunSuite with Matchers {
 
   test("keeps the stored cookies when setting the public suffix predicate") {
     val storage = CookieStorage.empty
-      .setFromSetCookieHeaders(uri"https://example.com/", List("s=1"))
+      .setFromSetCookieHeaders(uri"https://login.example.com/", List("s=1; Domain=example.com"))
       .withPublicSuffixes(coUkIsPublicSuffix)
-    names(storage.cookiesFor(uri"https://example.com/")) shouldBe Set("s")
+    names(storage.cookiesFor(uri"https://www.example.com/")) shouldBe Set("s")
   }
 
   test("treats a cookie for a public suffix equal to the host as host-only") {
@@ -195,9 +202,17 @@ class CookieStorageTest extends AnyFunSuite with Matchers {
     storage.isEmpty shouldBe true
   }
 
-  test("accepts a cookie for a domain equal to the IP address host") {
+  test("sends a cookie for a domain equal to the IP address host only to that host") {
     val storage = CookieStorage.empty.setFromSetCookieHeaders(uri"http://10.0.0.1/", List("s=1; Domain=10.0.0.1"))
     names(storage.cookiesFor(uri"http://10.0.0.1/")) shouldBe Set("s")
+    storage.cookiesFor(uri"http://1.10.0.0.1/") shouldBe empty
+  }
+
+  test("stores and sends a host-only cookie for an IPv6 host") {
+    for (uri <- List(uri"http://[::1]/", uri"http://[::ffff:10.0.0.1]/")) {
+      val storage = CookieStorage.empty.setFromSetCookieHeaders(uri, List("s=1"))
+      names(storage.cookiesFor(uri)) shouldBe Set("s")
+    }
   }
 
   test("domain-matches host names containing digits, also in the top-level domain") {
@@ -238,11 +253,13 @@ class CookieStorageTest extends AnyFunSuite with Matchers {
     storage.isEmpty shouldBe true
   }
 
-  test("rejects a cookie whose domain is longer than a host name can be") {
-    val host = List.fill(5)("a" * 60).mkString(".") + ".com"
-    val storage =
+  test("accepts a cookie for a domain as long as a host name can be, but rejects a longer one") {
+    def storageFor(labels: Int) = {
+      val host = List.fill(labels)("a" * 60).mkString(".") + ".com"
       CookieStorage.empty.setFromSetCookieHeaders(Uri.unsafeParse(s"https://$host/"), List(s"s=1; Domain=$host"))
-    storage.isEmpty shouldBe true
+    }
+    storageFor(4).isEmpty shouldBe false // 247 characters
+    storageFor(5).isEmpty shouldBe true // 308 characters
   }
 
   test("stores and sends cookies for a URI whose query can't be parsed back from its serialized form") {
