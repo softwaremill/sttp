@@ -80,10 +80,27 @@ class SafeGZIPInputStreamTest extends AnyFlatSpec with Matchers {
     val invalidData = Array[Byte](1, 2, 3, 4)
     val invalidStream = new ByteArrayInputStream(invalidData)
 
+    val safeStream = GZipInputStreamDecompressor.apply(invalidStream)
+
     val error = intercept[java.util.zip.ZipException] {
-      GZipInputStreamDecompressor.apply(invalidStream)
+      safeStream.read()
     }
     error.getMessage shouldBe "Not in GZIP format"
+  }
+
+  it should "not read from the underlying stream until the first read" in {
+    val underlying = new TrackingInputStream
+    val _ = GZipInputStreamDecompressor.apply(underlying)
+
+    underlying.reads shouldBe 0
+  }
+
+  it should "close the underlying stream when closed before the first read" in {
+    val underlying = new TrackingInputStream
+    GZipInputStreamDecompressor.apply(underlying).close()
+
+    underlying.reads shouldBe 0
+    underlying.closed shouldBe true
   }
 
   it should "require callers to handle stream lifecycle states" in {
@@ -100,4 +117,10 @@ class SafeGZIPInputStreamTest extends AnyFlatSpec with Matchers {
     error.getMessage shouldBe "Stream closed"
   }
 
+  private class TrackingInputStream extends java.io.InputStream {
+    var reads = 0
+    var closed = false
+    override def read(): Int = { reads += 1; -1 }
+    override def close(): Unit = closed = true
+  }
 }

@@ -22,6 +22,7 @@ import ch.megard.akka.http.cors.scaladsl.settings.CorsSettings
 
 import java.io.{ByteArrayOutputStream, InputStream, OutputStream}
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.GZIPOutputStream
 import scala.annotation.tailrec
 import scala.concurrent.duration._
 import scala.concurrent.{Await, Future, Promise}
@@ -328,6 +329,12 @@ private class HttpServer(port: Int, info: String => Unit) extends AutoCloseable 
     } ~ path("compress") {
       encodeResponseWith(NoCoding, Gzip, Deflate) {
         complete("I'm compressed!")
+      }
+    } ~ path("compress-delayed") {
+      // the headers are sent first, the body later
+      val body = Source.single(ByteString(gzip("I'm compressed!"))).initialDelay(200.millis)
+      respondWithHeader(`Content-Encoding`(HttpEncodings.gzip)) {
+        complete(HttpEntity.Chunked.fromData(ContentTypes.`text/plain(UTF-8)`, body))
       }
     } ~ path("compress-deflate-nowrap") {
       encodeResponseWith(DeflateNoWrap) {
@@ -638,6 +645,14 @@ private class HttpServer(port: Int, info: String => Unit) extends AutoCloseable 
   private def toByteArray(is: InputStream): Array[Byte] = {
     val os = new ByteArrayOutputStream
     transfer(is, os)
+    os.toByteArray
+  }
+
+  private def gzip(s: String): Array[Byte] = {
+    val os = new ByteArrayOutputStream
+    val gzipOs = new GZIPOutputStream(os)
+    gzipOs.write(s.getBytes("UTF-8"))
+    gzipOs.close()
     os.toByteArray
   }
 }
