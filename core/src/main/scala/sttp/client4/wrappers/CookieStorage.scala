@@ -127,12 +127,10 @@ object CookieStorage {
   private def hostOf(uri: Uri): String = uri.host.map(asciiHost).getOrElse("")
 
   // `Uri.host` is kept as written, while requests are sent to its ASCII (IDNA) form, e.g. with Unicode dots or digits
-  // mapped to ASCII ones; re-parsing a serialized URI with just that host gives the latter. Empty if the host can't be
-  // converted.
+  // mapped to ASCII ones. IPv6 addresses (containing `:`) are already ASCII, and the encoding would percent-encode them.
+  // Empty if the host can't be converted.
   private def asciiHost(host: String): String =
-    asciiLowerCase(
-      Try(Uri("http", host).toString).toOption.flatMap(Uri.parse(_).toOption).flatMap(_.host).getOrElse("")
-    )
+    asciiLowerCase(if (host.contains(':')) host else Try(Uri.HostEncoding.Standard(host)).getOrElse(""))
   // independent of the default locale (with a Turkish one, `toLowerCase` maps `I` to a dotless `ı`)
   private def asciiLowerCase(s: String): String = s.map(c => if (c >= 'A' && c <= 'Z') (c + ('a' - 'A')).toChar else c)
   private def pathOf(uri: Uri): String = "/" + uri.path.mkString("/")
