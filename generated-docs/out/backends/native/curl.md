@@ -5,7 +5,7 @@ A Scala Native (0.5.x) backend implemented using [Curl](https://github.com/curl/
 To use, add the following dependency to your project:
 
 ```
-"com.softwaremill.sttp.client4" %%% "core" % "4.0.27"
+"com.softwaremill.sttp.client4" %%% "core" % "4.1.6"
 ```
 
 and initialize one of the backends:
@@ -20,6 +20,23 @@ val tryBackend = CurlTryBackend()
 You need to have an environment with Scala Native [setup](https://scala-native.readthedocs.io/en/latest/user/setup.html)
 with additionally installed `libcrypto` (included in OpenSSL) and `curl` in version `7.56.0` or newer.
 
+## Custom CA bundle
+
+To verify a service using a private CA, pass a PEM bundle to the backend. This file replaces libcurl's default
+CA bundle. Some TLS implementations, including Apple's system libcurl, may still consult the operating system's
+trust store.
+
+```scala
+import java.nio.file.Paths
+import sttp.client4.curl.CurlBackend
+
+val backend = CurlBackend(caFile = Some(Paths.get("service-ca.pem")))
+```
+
+`CurlTryBackend`, `CurlCatsBackend` and `CurlZioBackend` accept the same `caFile` parameter. The setting applies to
+every request sent using that backend. The backend also clears the compiled-in CA directory where supported. Peer and
+hostname verification remain enabled.
+
 ## scala-cli example
 
 Try the following example:
@@ -28,7 +45,7 @@ Try the following example:
 // hello.scala
 
 //> using platform native
-//> using dep com.softwaremill.sttp.client4::core_native0.5:4.0.27
+//> using dep com.softwaremill.sttp.client4::core_native0.5:4.1.6
 
 import sttp.client4.*
 import sttp.client4.curl.CurlBackend
@@ -42,7 +59,7 @@ import sttp.client4.curl.CurlBackend
 To use in an sbt project, add the following dependency:
 
 ```
-"com.softwaremill.sttp.client4" %%% "zio" % 4.0.27
+"com.softwaremill.sttp.client4" %%% "zio" % 4.1.6
 ```
 
 Create the backend instance for example via `scoped()`
@@ -52,7 +69,7 @@ which will also ensure that acquired resources (if any) are released once out of
 //> using platform native
 //> using nativeVersion 0.5.10
 //> using scala 3
-//> using dep com.softwaremill.sttp.client4::zio::4.0.27
+//> using dep com.softwaremill.sttp.client4::zio::4.1.6
 
 import sttp.client4.*
 import sttp.client4.curl.zio.CurlZioBackend
