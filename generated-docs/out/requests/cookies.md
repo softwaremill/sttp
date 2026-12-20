@@ -68,3 +68,14 @@ basicRequest
 ```
 
 Matching follows a subset of [RFC 6265](https://www.rfc-editor.org/rfc/rfc6265): domain, path and the `Secure` attribute. Time-based expiry is not tracked, but a `Set-Cookie` with `Max-Age` <= 0 removes a matching cookie.
+
+By default, only single-label domains (such as `com`) are treated as public suffixes: a cookie for one is accepted only from that exact host, and is sent only to it. The public suffix list isn't consulted, so e.g. a host in `co.uk` can set cookies for all of `co.uk`. To use a public suffix list, pass a predicate to `withPublicSuffixes`. It receives a lower-case, ASCII domain, and shouldn't throw. For example, on the JVM, using Guava's `InternetDomainName` (Guava isn't a dependency of sttp, so it has to be added separately):
+
+```scala
+import com.google.common.net.InternetDomainName
+import sttp.client4.wrappers.CookieStorage
+
+val storage = CookieStorage.empty.withPublicSuffixes { domain =>
+  InternetDomainName.isValid(domain) && InternetDomainName.from(domain).isPublicSuffix
+}
+```
