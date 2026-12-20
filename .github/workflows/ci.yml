@@ -49,7 +49,7 @@ jobs:
         sudo cmake --install build
     - name: Install scala-cli
       if: matrix.target-platform == 'JVM'
-      uses: VirtusLab/scala-cli-setup@77834b5926f3eb70869d8009530c65585f7a039b # main, specifically v1.9.1
+      uses: VirtusLab/scala-cli-setup@0b57d2d7e6e84c3210bdd617e0b4267a67b6c8a5 # v1.20.0
       with:
         jvm: '' # needed because scala-cli-setup otherwise forces the installation of their default JVM (17)        
     - name: Enable ZIO-specific modules

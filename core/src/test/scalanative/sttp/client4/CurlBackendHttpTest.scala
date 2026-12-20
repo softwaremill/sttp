@@ -51,7 +51,9 @@ class CurlBackendHttpTest extends HttpTest[Identity] {
 
       "when streaming the response" in {
         checkConnectionRefused(
-          basicRequest.get(uri"http://localhost:7918").response(asInputStreamAlways(is => new String(is.readAllBytes())))
+          basicRequest
+            .get(uri"http://localhost:7918")
+            .response(asInputStreamAlways(is => new String(is.readAllBytes())))
         )
       }
 
