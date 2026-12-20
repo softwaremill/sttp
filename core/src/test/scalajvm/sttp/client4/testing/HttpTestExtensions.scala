@@ -9,7 +9,9 @@ import sttp.model.StatusCode
 
 import scala.concurrent.Future
 import HttpTest.endpoint
+import org.scalatest.concurrent.{Signaler, ThreadSignaler, TimeLimits}
 import org.scalatest.freespec.AsyncFreeSpecLike
+import org.scalatest.time.{Seconds, Span}
 import sttp.client4.wrappers.DigestAuthenticationBackend
 import sttp.model.headers.CookieWithMeta
 import sttp.model.Encodings
@@ -17,7 +19,7 @@ import java.util.zip.GZIPInputStream
 import java.io.ByteArrayInputStream
 import java.util.zip.InflaterInputStream
 
-trait HttpTestExtensions[F[_]] extends AsyncFreeSpecLike { self: HttpTest[F] =>
+trait HttpTestExtensions[F[_]] extends AsyncFreeSpecLike with TimeLimits { self: HttpTest[F] =>
   protected def supportsResponseAsInputStream = true
 
   "parse response" - {
@@ -159,6 +161,21 @@ trait HttpTestExtensions[F[_]] extends AsyncFreeSpecLike { self: HttpTest[F] =>
           val decompressedBytes = inflaterInputStream.readAllBytes()
 
           new String(decompressedBytes) shouldBe testFileContent
+        }
+      }
+    }
+  }
+
+  "decompression" - {
+    // #3108: more requests than threads in a default thread pool, so that a backend blocking a shared thread pool while
+    // waiting for the body fails
+    "should decompress concurrent responses, when the body is sent after the headers" in {
+      implicit val signaler: Signaler = ThreadSignaler
+      val requestCount = Runtime.getRuntime.availableProcessors() * 2
+      val request = basicRequest.get(uri"$endpoint/compress-delayed").response(asStringAlways)
+      failAfter(Span(15, Seconds)) {
+        Future.sequence(List.fill(requestCount)(request.send(backend).toFuture())).map { responses =>
+          responses.map(_.body) shouldBe List.fill(requestCount)("I'm compressed!")
         }
       }
     }
