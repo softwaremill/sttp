@@ -71,10 +71,10 @@ import sttp.ws.WebSocketFrame
 
 // when using import sttp.client4.ws.stream._
 
-def asWebSocketStream[S](s: Streams[S])(p: s.Pipe[WebSocketFrame.Data[_], WebSocketFrame]): 
+def asWebSocketStream[S](s: Streams[S])(p: s.Pipe[WebSocketFrame.Data[?], WebSocketFrame]): 
   WebSocketStreamResponseAs[Either[String, Unit], S] = ???
 
-def asWebSocketStreamOrFail[S](s: Streams[S])(p: s.Pipe[WebSocketFrame.Data[_], WebSocketFrame]): 
+def asWebSocketStreamOrFail[S](s: Streams[S])(p: s.Pipe[WebSocketFrame.Data[?], WebSocketFrame]): 
   WebSocketStreamResponseAs[Unit, S] = ???
 ```
 
@@ -106,7 +106,7 @@ style, leveraging Java's 21+ virtual threads. If you're using Ox with `sttp`, yo
 
 ```
 // sbt dependency
-"com.softwaremill.sttp.client4" %% "ox" % "4.0.27"
+"com.softwaremill.sttp.client4" %% "ox" % "4.1.6"
 ```
 
 The `runWebSocketPipe` function from that module accepts a `SyncWebSocket`, as well as a function, which takes a `Flow`

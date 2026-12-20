@@ -143,7 +143,7 @@ val testServerSettings = Seq(
 
 val circeVersion: String = "0.14.17"
 
-val jsoniterVersion = "2.43.0"
+val jsoniterVersion = "2.45.0"
 
 val play29JsonVersion = "2.10.8"
 
@@ -170,12 +170,12 @@ val scalaTest = libraryDependencies ++= Seq("freespec", "funsuite", "flatspec", 
 val scalaTestPlusScalaCheck = libraryDependencies += "org.scalatestplus" %% "scalacheck-1-19" % "3.2.20.0" % Test
 
 val zio1Version = "1.0.18"
-val zio2Version = "2.1.27"
+val zio2Version = "2.1.28"
 val zio1InteropRsVersion = "1.3.12"
 val zio2InteropRsVersion = "2.0.2"
 
 val oxVersion = "0.6.1"
-val sttpModelVersion = "1.9.0"
+val sttpModelVersion = "1.9.2"
 val sttpSharedVersion = "1.6.0"
 
 val logback = "ch.qos.logback" % "logback-classic" % "1.5.14"
@@ -188,7 +188,7 @@ val http4s_ce2_version = "0.22.15"
 val http4s_ce3_version = "0.23.39"
 val osLibVersion = "0.11.4"
 val tethysVersion = "0.29.8"
-val openTelemetryVersion = "1.67.0"
+val openTelemetryVersion = "1.69.0"
 val openTelemetrySemconvVersion = "1.45.0"
 val otel4s = "1.2.0"
 val otel4sSdk = "0.19.5"
@@ -1000,7 +1000,7 @@ lazy val openTelemetryTracingZioBackend = (projectMatrix in file("observability/
   .settings(
     name := "opentelemetry-tracing-zio-backend",
     libraryDependencies ++= Seq(
-      "dev.zio" %% "zio-opentelemetry" % "3.1.21",
+      "dev.zio" %% "zio-opentelemetry" % "3.1.22",
       "io.opentelemetry.semconv" % "opentelemetry-semconv" % openTelemetrySemconvVersion,
       "io.opentelemetry" % "opentelemetry-api" % openTelemetryVersion,
       "io.opentelemetry" % "opentelemetry-sdk-testing" % openTelemetryVersion % Test
@@ -1149,6 +1149,9 @@ lazy val docs: ProjectMatrix = (projectMatrix in file("generated-docs")) // impo
     ),
     mdocOut := file("generated-docs/out"),
     mdocExtraArguments := Seq("--clean-target"),
+    // mdoc uses runMain; when run from the sbt client, it would otherwise run in the client, in the background, and
+    // the release would commit the docs before they are generated
+    Compile / runMain / clientSide := false,
     publishArtifact := false,
     name := "docs",
     libraryDependencies ++= Seq(
