@@ -2,7 +2,6 @@
 
 //> using dep com.softwaremill.sttp.client4::ox:4.0.27
 //> using dep com.softwaremill.ox::core:1.1.3
-//> using scala 3.9.0
 
 package sttp.client4.examples.resilience
 
