@@ -174,7 +174,7 @@ val zio2Version = "2.1.28"
 val zio1InteropRsVersion = "1.3.12"
 val zio2InteropRsVersion = "2.0.2"
 
-val oxVersion = "0.6.1"
+val oxVersion = "1.1.3"
 val sttpModelVersion = "1.9.2"
 val sttpSharedVersion = "1.6.0"
 
@@ -229,8 +229,15 @@ lazy val allAggregates: Seq[ProjectReference] = {
   } else if (sys.env.isDefinedAt("ALSO_LOOM")) {
     println("[info] ALSO_LOOM defined, including also loom-based projects")
     filteredByZio
+  } else if (sys.props("java.specification.version").toInt >= 21) {
+    // Scala Steward only finds dependencies of aggregated projects, and runs on JDK 21 without setting any of the
+    // variables above. Without this branch, dependencies used only by loom-based projects (e.g. ox) never get updates.
+    // CI builds are unaffected: they select projects by Scala version and platform, the loom-based projects are
+    // Scala 3 JVM only, and the JDK 21 CI job for that scope sets ONLY_LOOM. ZIO projects stay excluded, as before.
+    println("[info] Running on JDK 21+, including also loom-based projects (except ZIO ones)")
+    filteredByZio.filterNot(p => projectId(p).forall(zioProjects.contains))
   } else {
-    println("[info] ONLY_LOOM *not* defined, *not* including loom-based-projects")
+    println("[info] ONLY_LOOM *not* defined and not running on JDK 21+, *not* including loom-based-projects")
     filteredByZio.filterNot(p => projectId(p).forall(loomProjects.contains))
   }
 }

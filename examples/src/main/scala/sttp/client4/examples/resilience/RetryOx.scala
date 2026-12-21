@@ -1,6 +1,7 @@
 // {cat=Resilience; effects=Direct; backend=HttpClient}: Retry sending a request using Ox
 
 //> using dep com.softwaremill.sttp.client4::ox:4.1.6
+//> using dep com.softwaremill.ox::core:1.1.3
 
 package sttp.client4.examples.resilience
 
@@ -26,7 +27,7 @@ object RetryOx extends OxApp.Simple:
     def sendRequestWithRetries[T](request: Request[T]): Response[T] =
       retry(
         RetryConfig(
-          Schedule.fixedInterval(1.second).maxRepeats(3),
+          Schedule.fixedInterval(1.second).maxRetries(3),
           resultPolicy = resultPolicy(request),
           afterAttempt = (attempt, _) => println(s"Retrying ($attempt) ...")
         )
