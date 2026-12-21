@@ -8,6 +8,9 @@ import complete.DefaultParsers._
 // run JS tests inside Chrome, due to jsdom not supporting fetch
 import com.softwaremill.SbtSoftwareMillBrowserTestJS._
 
+// sbt 1.11 fails when dependencies need a newer scala-library than the compiler; sbt 1.9 allowed this
+ThisBuild / allowUnsafeScalaLibUpgrade := true
+
 val scala2_12 = "2.12.20"
 val scala2_13 = "2.13.14"
 val scala2 = List(scala2_12, scala2_13)
