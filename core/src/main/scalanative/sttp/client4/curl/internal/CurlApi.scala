@@ -41,11 +41,8 @@ private[client4] object CurlApi {
     def option(option: CurlOption, parameter: Long): CurlCode =
       CurlCode(CCurl.setoptLong(handle, option.id, parameter))
 
-    def option(option: CurlOption, parameter: Int): CurlCode =
-      CurlCode(CCurl.setoptInt(handle, option.id, parameter))
-
     def option(option: CurlOption, parameter: Boolean): CurlCode =
-      this.option(option, if (parameter) 1 else 0)
+      this.option(option, if (parameter) 1L else 0L)
 
     def option(option: CurlOption, parameter: Ptr[?]): CurlCode =
       CurlCode(CCurl.setoptPtr(handle, option.id, parameter))
