@@ -3,7 +3,7 @@
 To use, add the following dependency to your project:
 
 ```
-"com.softwaremill.sttp.client4" %% "finagle-backend" % "4.1.6"
+"com.softwaremill.sttp.client4" %% "finagle-backend" % "4.2.0"
 ```
 
 Next you'll need to add an implicit value:
