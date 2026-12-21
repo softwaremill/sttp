@@ -1,9 +1,6 @@
 #if defined(STTP_CURL_FFI)
 #include <curl/curl.h>
 
-int sttp_curl_setopt_int(CURL *curl, CURLoption opt, int arg) {
-  return curl_easy_setopt(curl, opt, arg);
-}
 int sttp_curl_setopt_long(CURL *curl, CURLoption opt, long arg) {
   return curl_easy_setopt(curl, opt, arg);
 }

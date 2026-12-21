@@ -14,9 +14,6 @@ private[curl] trait MimePart {}
 @extern
 @define("STTP_CURL_FFI")
 private[curl] object CCurl {
-  @name("sttp_curl_setopt_int")
-  def setoptInt(handle: Ptr[Curl], option: CInt, parameter: Int): CInt = extern
-
   @name("sttp_curl_setopt_long")
   def setoptLong(handle: Ptr[Curl], option: CInt, parameter: Long): CInt = extern
 
