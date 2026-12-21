@@ -27,9 +27,6 @@ private[curl] object libcurlPlatformCompat {
 
 @extern
 private[curl] trait CCurl {
-  @name("sttp_curl_setopt_int")
-  def setoptInt(handle: Ptr[Curl], option: CInt, parameter: Int): CInt = extern
-
   @name("sttp_curl_setopt_long")
   def setoptLong(handle: Ptr[Curl], option: CInt, parameter: Long): CInt = extern
 
