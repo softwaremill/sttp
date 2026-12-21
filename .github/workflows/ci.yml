@@ -9,7 +9,41 @@ permissions:
   contents: write        # release-drafter, auto-merge requirement
   pull-requests: write   # labeler, auto-merge requirement
 jobs:
+  # downloads new dependencies once for all jobs; no `if`, as mima runs on all events
+  prefetch-deps:
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v2
+    - name: Set up JDK
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: 21
+    - uses: sbt/setup-sbt@ce95da69b39609ea153bad087708da5f37366897 # v1, specifically v1.5.10
+    - name: Restore dependencies cache
+      uses: softwaremill/github-actions-workflows/.github/actions/deps-cache@main
+      with:
+        add-prefetched: false
+    - name: Download dependencies
+      # if the download fails (e.g. Maven Central's rate limiting), the other jobs download what's missing on their own
+      continue-on-error: true
+      timeout-minutes: 20
+      env:
+        # include all projects
+        STTP_NATIVE: 1
+        WITH_ZIO: 1
+        ALSO_LOOM: 1
+      run: sbt -v "update ; shutdown"
+    - name: Upload dependencies cache delta
+      uses: softwaremill/github-actions-workflows/.github/actions/deps-cache@main
+      with:
+        mode: upload-delta
+        name: prefetch
+        all-branches: true
+
   ci:
+    needs: [prefetch-deps]
     # run on 1) push, 2) external PRs, 3) softwaremill-ci PRs
     # do not run on internal, non-steward PRs since those will be run by push to branch
     if: |
@@ -30,9 +64,10 @@ jobs:
       uses: actions/setup-java@v4
       with:
         distribution: 'temurin'
-        cache: 'sbt'
         java-version: ${{ matrix.java }}
     - uses: sbt/setup-sbt@ce95da69b39609ea153bad087708da5f37366897 # v1, specifically v1.5.10
+    - name: Restore dependencies cache
+      uses: softwaremill/github-actions-workflows/.github/actions/deps-cache@main
     - name: Install libidn2-dev libcurl3-dev
       if: matrix.target-platform == 'Native'
       run: |
@@ -71,6 +106,12 @@ jobs:
       run: sbt -v examplesCe22_13/verifyExamplesCompileUsingScalaCli        
     - name: Test
       run: sbt -v "testScoped ${{ matrix.scala-version }} ${{ matrix.target-platform }}"        
+    - name: Upload dependencies cache delta
+      if: ${{ !cancelled() }}
+      uses: softwaremill/github-actions-workflows/.github/actions/deps-cache@main
+      with:
+        mode: upload-delta
+        name: ci-${{ matrix.scala-version }}-${{ matrix.target-platform }}-${{ matrix.java }}
     - name: Prepare release notes
       if: matrix.java == '17'
       uses: release-drafter/release-drafter@b1476f6e6eb133afa41ed8589daba6dc69b4d3f5 # v6, specifically v6.1.0
@@ -80,7 +121,13 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   mima:
-    uses: softwaremill/github-actions-workflows/.github/workflows/mima.yml@main
+    needs: [prefetch-deps]
+    uses: softwaremill/github-actions-workflows/.github/workflows/mima-deps-cache.yml@main
+
+  save-deps-cache:
+    needs: [ci, mima]
+    if: ${{ !cancelled() }}
+    uses: softwaremill/github-actions-workflows/.github/workflows/save-deps-cache.yml@main
 
   publish:
     name: Publish release
@@ -98,8 +145,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: ${{ matrix.java }}
-          cache: 'sbt'
       - uses: sbt/setup-sbt@ce95da69b39609ea153bad087708da5f37366897 # v1, specifically v1.5.10
+      - name: Restore dependencies cache
+        uses: softwaremill/github-actions-workflows/.github/actions/deps-cache@main
       - name: Install libidn2-dev libcurl3-dev
         run: |
           sudo apt-get update
@@ -158,4 +206,6 @@ jobs:
     if: github.event.pull_request.user.login == 'softwaremill-ci'
     needs: [ ci, mima, label ]
     uses: softwaremill/github-actions-workflows/.github/workflows/auto-merge.yml@main
-    secrets: inherit
+    secrets:
+      # merges with the default GITHUB_TOKEN don't trigger the master build, which saves the dependencies cache
+      github-token: ${{ secrets.SOFTWAREMILL_CI_PR_TOKEN }}
