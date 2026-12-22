@@ -11,7 +11,7 @@ permissions:
 jobs:
   # downloads new dependencies once for all jobs; no `if`, as mima runs on all events
   prefetch-deps:
-    uses: softwaremill/github-actions-workflows/.github/workflows/prefetch-deps.yml@prefetch-env
+    uses: softwaremill/github-actions-workflows/.github/workflows/prefetch-deps.yml@main
     with:
       java-version: '21'
       # include all projects
