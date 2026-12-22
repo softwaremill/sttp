@@ -28,6 +28,8 @@ jobs:
       uses: softwaremill/github-actions-workflows/.github/actions/deps-cache@main
       with:
         add-prefetched: false
+    - name: Prefetch compiler bridges
+      uses: softwaremill/github-actions-workflows/.github/actions/prefetch-compiler-bridges@main
     - name: Download dependencies
       # if the download fails (e.g. Maven Central's rate limiting), the other jobs download what's missing on their own
       continue-on-error: true
