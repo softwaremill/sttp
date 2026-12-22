@@ -11,39 +11,14 @@ permissions:
 jobs:
   # downloads new dependencies once for all jobs; no `if`, as mima runs on all events
   prefetch-deps:
-    runs-on: ubuntu-24.04
-    steps:
-    - name: Checkout
-      uses: actions/checkout@v2
-    - name: Set up JDK
-      uses: actions/setup-java@v4
-      with:
-        distribution: 'temurin'
-        java-version: 21
-    - uses: sbt/setup-sbt@ce95da69b39609ea153bad087708da5f37366897 # v1, specifically v1.5.10
-      with:
-        # with sbt 2's disk cache, `update` can be a cache hit, which doesn't download the dependencies
-        disk-cache: false
-    - name: Restore dependencies cache
-      uses: softwaremill/github-actions-workflows/.github/actions/deps-cache@main
-      with:
-        add-prefetched: false
-    - name: Download dependencies
-      # if the download fails (e.g. Maven Central's rate limiting), the other jobs download what's missing on their own
-      continue-on-error: true
-      timeout-minutes: 20
-      env:
-        # include all projects
-        STTP_NATIVE: 1
-        WITH_ZIO: 1
-        ALSO_LOOM: 1
-      run: sbt -v "update ; shutdown"
-    - name: Upload dependencies cache delta
-      uses: softwaremill/github-actions-workflows/.github/actions/deps-cache@main
-      with:
-        mode: upload-delta
-        name: prefetch
-        all-branches: true
+    uses: softwaremill/github-actions-workflows/.github/workflows/prefetch-deps.yml@main
+    with:
+      java-version: '21'
+      # include all projects
+      sttp-native: 1
+      env: |
+        WITH_ZIO=1
+        ALSO_LOOM=1
 
   ci:
     needs: [prefetch-deps]
