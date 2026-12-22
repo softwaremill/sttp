@@ -22,12 +22,13 @@ jobs:
 
   ci:
     needs: [prefetch-deps]
-    # run on 1) push, 2) external PRs, 3) softwaremill-ci PRs
-    # do not run on internal, non-steward PRs since those will be run by push to branch
+    # run on 1) push, 2) external PRs, 3) steward & dependabot PRs
+    # do not run on other internal PRs since those will be run by push to branch
     if: |
       github.event_name == 'push' || 
       github.event.pull_request.head.repo.full_name != github.repository ||
-      github.event.pull_request.user.login == 'softwaremill-ci'
+      github.event.pull_request.user.login == 'softwaremill-ci' ||
+      github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -107,6 +108,8 @@ jobs:
     if: ${{ !cancelled() }}
     uses: softwaremill/github-actions-workflows/.github/workflows/save-deps-cache.yml@main
 
+  # not using softwaremill/github-actions-workflows/.github/workflows/publish-release-deps-cache.yml, as each Java
+  # version publishes different modules (Native / ZIO, Loom), and needs extra packages
   publish:
     name: Publish release
     needs: [ci]
@@ -186,4 +189,12 @@ jobs:
     uses: softwaremill/github-actions-workflows/.github/workflows/auto-merge.yml@main
     secrets:
       # merges with the default GITHUB_TOKEN don't trigger the master build, which saves the dependencies cache
+      github-token: ${{ secrets.SOFTWAREMILL_CI_PR_TOKEN }}
+
+  auto-merge-dependabot:
+    # only for PRs by dependabot[bot], which labels them itself
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    needs: [ ci, mima ]
+    uses: softwaremill/github-actions-workflows/.github/workflows/auto-merge.yml@main
+    secrets:
       github-token: ${{ secrets.SOFTWAREMILL_CI_PR_TOKEN }}
